@@ -5,11 +5,16 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const binary = process.argv[2]
+const cliOnly = process.argv.includes('--cli-only');
+const binary = process.argv[2] && process.argv[2] !== '--cli-only'
   ? resolve(process.argv[2])
   : fileURLToPath(new URL(`../target/release/tb${process.platform === 'win32' ? '.exe' : ''}`, import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'tb install '));
 const env = { ...process.env, TB_CACHE_DIR: join(root, 'cache') };
+if (cliOnly) {
+  delete env.TB_JSC_LIBRARY;
+  env.HOME = env.USERPROFILE = root;
+}
 function tb(cwd, ...args) {
   return execFileSync(binary, args, { cwd, env, encoding: 'utf8' });
 }
@@ -82,12 +87,20 @@ try {
   assert.match(parallel, /postdev/);
   assert.match(tb(project, 'run', '--sequential', 'dev'), /123[\s\S]*predev/);
   const before = readFileSync(join(project, 'package.json'));
-  tb(project, 'create', 'vite@9.4.1', 'web', '--', '--template', 'vanilla-ts', '--no-interactive');
-  const web = JSON.parse(readFileSync(join(project, 'web', 'package.json')));
-  assert.equal(web.name, 'web');
-  assert.ok(web.devDependencies.typescript && web.devDependencies.vite);
+  const create = () => tb(project, 'create', 'vite@9.4.1', 'web', '--', '--template', 'vanilla-ts', '--no-interactive');
+  if (cliOnly) {
+    // Node is on PATH for the harness. An ESM package must not silently use it.
+    assert.throws(create, /ES modules require the TinyBun JSC library/);
+    console.log('Passed missing-runtime check without falling back to Node');
+  } else {
+    create();
+    const web = JSON.parse(readFileSync(join(project, 'web', 'package.json')));
+    assert.equal(web.name, 'web');
+    assert.ok(web.devDependencies.typescript && web.devDependencies.vite);
+    console.log('Passed Vite scaffolding check');
+  }
   assert.deepEqual(readFileSync(join(project, 'package.json')), before);
-  console.log('Passed package runner, multi-add/remove, scripts, filtering, and Vite scaffolding checks');
+  console.log('Passed package runner, multi-add/remove, scripts and filtering checks');
 
   const hooks = join(root, 'hooks');
   mkdirSync(join(hooks, 'node_modules', 'hook-test'), { recursive: true });

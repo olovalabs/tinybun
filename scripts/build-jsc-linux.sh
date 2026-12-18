@@ -7,6 +7,16 @@ sdk="$base/bun-webkit"
 rev=d6375c72affe0f70222cdcb45012b10f0bf3a9d5
 out=${1:-"$HOME/.local/lib/tinybun"}
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Requires Linux x86_64' >&2; exit 1; }
+if [[ ! -d "$sdk" ]]; then
+  mkdir -p "$base"
+  archive=$(mktemp "$base/webkit.XXXXXXXX")
+  trap 'rm -f "$archive"' EXIT
+  curl -fsSL --retry 3 "https://github.com/oven-sh/WebKit/releases/download/autobuild-$rev/bun-webkit-linux-amd64-lto.tar.gz" -o "$archive"
+  echo "f6d7bfd584b76a85f5febee91a09597bf90861c5a8fef78a5dd83877e3089fe9  $archive" | sha256sum -c -
+  tar xzf "$archive" -C "$base"
+  rm -f "$archive"
+  trap - EXIT
+fi
 [[ $(jq -r .version "$sdk/package.json") == "0.0.1-$rev" ]] || { echo "Expected bun-webkit-linux-amd64-lto 0.0.1-$rev in $sdk" >&2; exit 1; }
 # The SDK was built with USE_EXTERNAL_MIMALLOC. Fetch its vendored sources.
 export source_url="https://raw.githubusercontent.com/oven-sh/WebKit/$rev/Source/bmalloc/mimalloc/mimalloc"
@@ -74,7 +84,7 @@ api=(JSContextGroupCreate JSContextGroupRelease JSGlobalContextCreateInGroup
   JSObjectSetProperty JSValueMakeString TBInstallModules JSGlobalContextSetUnhandledRejectionCallback
   TBHeapStats TBDrainTasks TBLoadAddon TBPollAddons TBReleaseAddons TBAddonPending)
 printf '{ global: %s napi_*; node_api_*; local: *; };\n' "$(printf '%s; ' "${api[@]}")" > "$build/exports.map"
-flags=()
+read -r -a flags <<< "${LDFLAGS:-}"
 for symbol in "${api[@]}"; do flags+=("-Wl,-u,$symbol"); done
 stage=$(mktemp -d "$out/.jsc.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT

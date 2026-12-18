@@ -15,4 +15,34 @@ jobs:
         with:
           node-version: 24
       - run: cargo build --locked --release
+      - name: Test the CLI without a runtime
+        run: node tests/install.mjs --cli-only
+
+  runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install LLVM 23 for the WebKit LTO archives
+        run: |
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o llvm.asc
+          echo '8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d  llvm.asc' | sha256sum -c -
+          sudo install -m 644 llvm.asc /etc/apt/keyrings/llvm.asc
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-23 lld-23
+          echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
+      - name: Install ICU 78
+        run: |
+          curl -fsSL --retry 3 https://github.com/unicode-org/icu/releases/download/release-78.1/icu4c-78.1-Ubuntu22.04-x64.tgz -o "$RUNNER_TEMP/icu.tgz"
+          echo "eeb150b28f824f645433ebacbbda8e8bac855bd3d98d0eea2b2e781b07ae1a37  $RUNNER_TEMP/icu.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/icu.tgz" -C "$RUNNER_TEMP" icu/usr/local/lib
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/icu/usr/local/lib" >> "$GITHUB_ENV"
+      - name: Build JavaScriptCore and TinyBun
+        run: |
+          LDFLAGS="-L$LD_LIBRARY_PATH" scripts/build-jsc-linux.sh
+          cargo build --locked --release
+      - run: node tests/jsc.mjs
       - run: node tests/install.mjs
